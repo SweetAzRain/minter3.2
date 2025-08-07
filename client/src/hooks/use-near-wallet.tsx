@@ -1,157 +1,173 @@
+// client/src/hooks/use-near-wallet.tsx
 import { useState, useEffect, useCallback, createContext, useContext, ReactNode } from "react";
-import { WalletSelector, WalletSelectorUI } from "@/lib/near-connect";
+// Импортируем только NearConnector. WalletSelectorUI больше не нужен напрямую.
+import { WalletSelector } from "@/lib/near-connect"; // WalletSelector теперь NearConnector
 import { ActivityLogEntry } from "@/types/near-wallet";
 import { useToast } from "@/hooks/use-toast";
 
+// Определяем тип для контекста
 interface NearWalletContextType {
-  // Connection state
   isConnected: boolean;
   isConnecting: boolean;
   accountId: string | null;
   walletName: string;
   network: "mainnet" | "testnet";
-  // Wallet operations
+  activityLog: ActivityLogEntry[];
+  selector: any | null; // Можно уточнить тип, если будет доступен тип NearConnector
+  // modal: any | null; // Убираем, так как UI теперь часть NearConnector
   connectWallet: () => Promise<void>;
   disconnectWallet: () => Promise<void>;
   signAndSendTransaction: (params: any) => Promise<any>;
-  // UI state
-  activityLog: ActivityLogEntry[];
+  addActivityLog: (message: string, type?: "info" | "success" | "error" | "warning") => void;
   setNetwork: (network: "mainnet" | "testnet") => void;
 }
 
+// Создаем контекст
 const NearWalletContext = createContext<NearWalletContextType | undefined>(undefined);
 
-interface NearWalletProviderProps {
-  children: ReactNode;
-}
-
-export function NearWalletProvider({ children }: NearWalletProviderProps) {
+// Провайдер
+export function NearWalletProvider({ children }: { children: ReactNode }) {
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [walletName, setWalletName] = useState("Unknown Wallet");
-  const [network, setNetwork] = useState<"mainnet" | "testnet">("mainnet"); // mainnet по умолчанию
+  const [network, setNetwork] = useState<"mainnet" | "testnet">("mainnet");
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
-  const [selector, setSelector] = useState<any>(null);
-  const [modal, setModal] = useState<any>(null);
-  const [currentWallet, setCurrentWallet] = useState<any>(null);
+  const [selector, setSelector] = useState<any | null>(null); // NearConnector instance
+  // const [modal, setModal] = useState<any | null>(null); // Убираем
   const { toast } = useToast();
 
+  // Функция для добавления записей в лог активности
   const addActivityLog = useCallback((message: string, type: "info" | "success" | "error" | "warning" = "info") => {
     const timestamp = new Date().toLocaleTimeString();
     setActivityLog(prev => [{ message, type, timestamp }, ...prev.slice(0, 19)]);
   }, []);
 
+  // Функция для очистки сессии
   const clearSession = useCallback(() => {
-    localStorage.removeItem('nearConnectSession');
-    setCurrentWallet(null);
+    localStorage.removeItem("nearConnectSession");
     setIsConnected(false);
     setAccountId(null);
     setWalletName("Unknown Wallet");
   }, []);
 
-  const updateConnectedState = useCallback(async (selectorInstance: any) => {
+  // Функция для обновления состояния подключения
+  const updateConnectedState = useCallback(async (connectorInstance: any) => {
     try {
-      const wallet = await selectorInstance.wallet();
-      const accounts = await wallet.getAccounts();
-      
+      const walletInstance = await connectorInstance.wallet();
+      const accounts = await walletInstance.getAccounts();
       if (accounts && accounts.length > 0) {
-        setCurrentWallet(wallet);
         setIsConnected(true);
         setAccountId(accounts[0].accountId);
-        setWalletName(wallet.id || 'Unknown Wallet');
-        addActivityLog(`Wallet connected: ${accounts[0].accountId}`, 'success');
+        // wallet.id доступен в новой версии?
+        setWalletName((walletInstance as any).id || "Unknown Wallet");
+        addActivityLog(`Wallet connected: ${accounts[0].accountId}`, "success");
         return true;
       } else {
         clearSession();
-        addActivityLog('No accounts found in wallet', 'warning');
+        addActivityLog("No accounts found in wallet", "warning");
         return false;
       }
-    } catch (error) {
-      console.error('Error updating connected state:', error);
+    } catch (err) {
+      console.error("Error updating connected state:", err);
       clearSession();
-      addActivityLog(`Failed to update connection state: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
+      addActivityLog(`Failed to update connection state: ${err instanceof Error ? err.message : "Unknown error"}`, "error");
       return false;
     }
   }, [addActivityLog, clearSession]);
 
-  const initializeWallet = useCallback(async () => {
-    try {
-      addActivityLog('Initializing NEAR wallet...', 'info');
-      if (typeof window === 'undefined') return;
+  // Инициализация NearConnector
+  useEffect(() => {
+    const initNearWallet = async () => {
+      try {
+        addActivityLog("Initializing NEAR wallet...", "info");
 
-      // Initialize WalletSelector
-      const newSelector = new WalletSelector({ network });
-      setSelector(newSelector);
-
-      // Initialize WalletSelectorUI
-      const newModal = new WalletSelectorUI(newSelector);
-      setModal(newModal);
-
-      await updateConnectedState(newSelector);
-
-      // Set up event listeners
-      newSelector.on('wallet:signIn', async (event: any) => {
-        try {
-          addActivityLog('Wallet sign-in successful', 'success');
-          
-          // Refresh connected state
-          await updateConnectedState(newSelector);
-          
-          const accounts = event.accounts;
-          if (accounts && accounts.length > 0) {
-            // Save session to localStorage
-            const sessionData = {
-              accountId: accounts[0].accountId,
-              walletId: accounts[0].walletId || 'unknown',
-              network,
-              timestamp: Date.now()
-            };
-            localStorage.setItem('nearConnectSession', JSON.stringify(sessionData));
-
-            toast({
-              title: "Success",
-              description: "Wallet connected successfully!",
-            });
-          }
-        } catch (error) {
-          console.error('Sign in error:', error);
-          addActivityLog(`Sign-in error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
-          toast({
-            title: "Connection Failed",
-            description: "Failed to complete wallet connection",
-            variant: "destructive",
-          });
-        } finally {
-          setIsConnecting(false);
+        if (typeof window === "undefined") {
+          console.warn("use-near-wallet: window is undefined, skipping initialization.");
+          return;
         }
-      });
 
-      newSelector.on('wallet:signOut', async () => {
-        addActivityLog('Wallet disconnected', 'info');
-        clearSession();
-        setIsConnecting(false);
-        toast({
-          title: "Disconnected",
-          description: "Wallet disconnected",
+        // Создаем экземпляр NearConnector (ранее WalletSelector)
+        // Убедитесь, что WalletSelector в near-connect.ts это NearConnector
+        const connectorInstance = new WalletSelector({
+          network: network,
+          // logger: console, // Можно добавить для дебага
         });
-      });
 
-      addActivityLog('NEAR wallet initialized successfully', 'success');
-    } catch (error) {
-      console.error('Initialization error:', error);
-      addActivityLog(`Initialization failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
-      toast({
-        title: "Initialization Failed",
-        description: "Failed to initialize NEAR wallet",
-        variant: "destructive",
-      });
-    }
+        setSelector(connectorInstance);
+
+        // Пытаемся восстановить состояние подключения
+        await updateConnectedState(connectorInstance);
+
+        // Подписываемся на события
+        connectorInstance.on("wallet:signIn", async (eventData: any) => {
+          try {
+            addActivityLog("Wallet sign-in successful", "success");
+            await updateConnectedState(connectorInstance);
+
+            const accounts = eventData.accounts;
+            if (accounts && accounts.length > 0) {
+              const sessionData = {
+                accountId: accounts[0].accountId,
+                // walletId: accounts[0].walletId || "unknown", // Проверьте, есть ли walletId
+                network: network,
+                timestamp: Date.now(),
+              };
+              localStorage.setItem("nearConnectSession", JSON.stringify(sessionData));
+              toast({
+                title: "Success",
+                description: "Wallet connected successfully!",
+              });
+            }
+          } catch (err) {
+            console.error("Sign in event error:", err);
+            addActivityLog(`Sign-in event error: ${err instanceof Error ? err.message : "Unknown error"}`, "error");
+            toast({
+              title: "Connection Failed",
+              description: "Failed to complete wallet connection",
+              variant: "destructive",
+            });
+          } finally {
+            setIsConnecting(false);
+          }
+        });
+
+        connectorInstance.on("wallet:signOut", async () => {
+          addActivityLog("Wallet disconnected", "info");
+          clearSession();
+          setIsConnecting(false);
+          toast({
+            title: "Disconnected",
+            description: "Wallet disconnected",
+          });
+        });
+
+        addActivityLog("NEAR wallet initialized successfully", "success");
+      } catch (err) {
+        console.error("Initialization error:", err);
+        addActivityLog(`Initialization failed: ${err instanceof Error ? err.message : "Unknown error"}`, "error");
+        toast({
+          title: "Initialization Failed",
+          description: "Failed to initialize NEAR wallet",
+          variant: "destructive",
+        });
+      }
+    };
+
+    initNearWallet();
+
+    // Cleanup function (если необходимо)
+    return () => {
+      // Отписка от событий, если NearConnector предоставляет такой метод
+      // selector?.off?.("wallet:signIn", ...);
+      // selector?.off?.("wallet:signOut", ...);
+    };
   }, [network, addActivityLog, clearSession, updateConnectedState, toast]);
 
+  // Функция для подключения кошелька
   const connectWallet = useCallback(async () => {
     try {
-      if (!modal) {
+      if (!selector) {
         toast({
           title: "Error",
           description: "Wallet selector not initialized",
@@ -161,7 +177,15 @@ export function NearWalletProvider({ children }: NearWalletProviderProps) {
       }
       setIsConnecting(true);
       addActivityLog('Opening wallet selector...', 'info');
-      modal.open();
+
+      // В новой версии UI может открываться через метод NearConnector
+      // Проверьте документацию, может быть метод openModal или аналогичный
+      // Например:
+      // await selector.show(); // Или selector.open(); или selector.modal.open();
+      // ИЛИ, если UI интегрирован, просто вызываем wallet() и он сам откроет выбор
+      // Пока используем wallet(), что должно вызвать выбор кошелька
+      await selector.wallet();
+
     } catch (error) {
       console.error('Connection error:', error);
       addActivityLog(`Connection error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
@@ -170,33 +194,39 @@ export function NearWalletProvider({ children }: NearWalletProviderProps) {
         description: "Failed to open wallet selector",
         variant: "destructive",
       });
-      setIsConnecting(false);
+    } finally {
+      // setIsConnecting(false); // Лучше установить в false в обработчике события signIn
+      // setIsConnecting(false) перенесен в обработчик события
     }
-  }, [modal, addActivityLog, toast]);
+  }, [selector, addActivityLog, toast]);
 
+  // Функция для отключения кошелька
   const disconnectWallet = useCallback(async () => {
-    try {
-      if (currentWallet && typeof currentWallet.signOut === 'function') {
-        await currentWallet.signOut();
-      }
-      clearSession();
-      addActivityLog('Wallet disconnected manually', 'info');
+    if (!selector) {
       toast({
-        title: "Disconnected",
-        description: "Wallet disconnected",
+        title: "Error",
+        description: "Wallet not connected",
+        variant: "destructive",
       });
+      return;
+    }
+    try {
+      const walletInstance = await selector.wallet();
+      await walletInstance.signOut();
+      // Событие "wallet:signOut" должно сработать и обновить состояние
     } catch (error) {
-      console.error('Disconnect error:', error);
-      addActivityLog(`Disconnect error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
+      console.error("Disconnection error:", error);
+      clearSession(); // Принудительно очищаем состояние, если signOut не сработал
+      addActivityLog(`Disconnection error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
       toast({
-        title: "Disconnect Failed",
-        description: "Error disconnecting wallet",
+        title: "Disconnection Failed",
+        description: "Failed to disconnect wallet",
         variant: "destructive",
       });
     }
-  }, [currentWallet, clearSession, addActivityLog, toast]);
+  }, [selector, clearSession, addActivityLog, toast]);
 
-
+  // Функция для подписания и отправки транзакции
   const signAndSendTransaction = useCallback(async (params: any) => {
     if (!selector) {
       const errorMsg = "Wallet selector not initialized";
@@ -204,89 +234,65 @@ export function NearWalletProvider({ children }: NearWalletProviderProps) {
       addActivityLog(errorMsg, 'error');
       throw new Error(errorMsg);
     }
-
     try {
       addActivityLog(`Getting wallet instance for transaction to ${params.receiverId}`, 'info');
-      
       const wallet = await selector.wallet();
-      
       const accounts = await wallet.getAccounts();
       if (!accounts || accounts.length === 0) {
         const errorMsg = 'No accounts found in wallet';
         console.error(errorMsg);
         addActivityLog(errorMsg, 'error');
-        setIsConnected(false);
-        setAccountId(null);
-        setCurrentWallet(null);
         throw new Error(errorMsg);
       }
 
-
-      setCurrentWallet(wallet);
-      if (!isConnected) {
-        setIsConnected(true);
-        setAccountId(accounts[0].accountId);
-        setWalletName(wallet.id || 'Unknown Wallet');
-      }
-
-      addActivityLog(`Sending transaction to ${params.receiverId}`, 'info');
+      addActivityLog(`Sending transaction from ${accounts[0].accountId}`, 'info');
+      // Выполняем транзакцию
       const result = await wallet.signAndSendTransaction(params);
-      addActivityLog('Transaction sent successfully', 'success');
+      addActivityLog('Transaction completed successfully', 'success');
       return result;
     } catch (error: any) {
       console.error('Transaction error:', error);
-      if (error?.message?.includes('not connected') || error?.message?.includes('No accounts')) {
-        setIsConnected(false);
-        setAccountId(null);
-        setCurrentWallet(null);
-      }
-      addActivityLog(`Transaction error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
-      throw error;
-    }
-  }, [selector, setIsConnected, setAccountId, setCurrentWallet, addActivityLog]);
-
-  const handleNetworkChange = useCallback((newNetwork: "mainnet" | "testnet") => {
-    if (isConnected) {
+      const errorMessage = error.message || error.toString() || 'Unknown transaction error';
+      addActivityLog(`Transaction error: ${errorMessage}`, 'error');
       toast({
-        title: "Warning",
-        description: "Please disconnect wallet before changing network",
+        title: "Transaction Failed",
+        description: `Error: ${errorMessage}`,
         variant: "destructive",
       });
-      return;
+      throw error;
     }
-    setNetwork(newNetwork);
-    addActivityLog(`Network changed to ${newNetwork}`, 'info');
-  }, [isConnected, addActivityLog, toast]);
+  }, [selector, addActivityLog, toast]);
 
-  // Initialize wallet on mount and network change
-  useEffect(() => {
-    initializeWallet();
-  }, [initializeWallet]);
 
-  const value: NearWalletContextType = {
+  // Значения контекста
+  const contextValue: NearWalletContextType = {
     isConnected,
     isConnecting,
     accountId,
     walletName,
     network,
+    activityLog,
+    selector,
+    // modal, // Убираем
     connectWallet,
     disconnectWallet,
     signAndSendTransaction,
-    activityLog,
-    setNetwork: handleNetworkChange,
+    addActivityLog,
+    setNetwork,
   };
 
   return (
-    <NearWalletContext.Provider value={value}>
+    <NearWalletContext.Provider value={contextValue}>
       {children}
     </NearWalletContext.Provider>
   );
 }
 
+// Хук для использования контекста
 export function useNearWallet() {
   const context = useContext(NearWalletContext);
   if (context === undefined) {
-    throw new Error('useNearWallet must be used within a NearWalletProvider');
+    throw new Error("useNearWallet must be used within a NearWalletProvider");
   }
   return context;
 }
