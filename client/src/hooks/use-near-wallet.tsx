@@ -165,40 +165,35 @@ export function NearWalletProvider({ children }: { children: ReactNode }) {
   }, [network, addActivityLog, clearSession, updateConnectedState, toast]);
 
   // Функция для подключения кошелька
-  const connectWallet = useCallback(async () => {
-    try {
-      if (!selector) {
-        toast({
-          title: "Error",
-          description: "Wallet selector not initialized",
-          variant: "destructive",
-        });
-        return;
-      }
-      setIsConnecting(true);
-      addActivityLog('Opening wallet selector...', 'info');
-
-      // В новой версии UI может открываться через метод NearConnector
-      // Проверьте документацию, может быть метод openModal или аналогичный
-      // Например:
-      // await selector.show(); // Или selector.open(); или selector.modal.open();
-      // ИЛИ, если UI интегрирован, просто вызываем wallet() и он сам откроет выбор
-      // Пока используем wallet(), что должно вызвать выбор кошелька
-      await selector.wallet();
-
-    } catch (error) {
-      console.error('Connection error:', error);
-      addActivityLog(`Connection error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
+const connectWallet = useCallback(async () => {
+  try {
+    if (!selector) {
       toast({
-        title: "Connection Failed",
-        description: "Failed to open wallet selector",
+        title: "Error",
+        description: "Wallet selector not initialized",
         variant: "destructive",
       });
-    } finally {
-      // setIsConnecting(false); // Лучше установить в false в обработчике события signIn
-      // setIsConnecting(false) перенесен в обработчик события
+      return;
     }
-  }, [selector, addActivityLog, toast]);
+    setIsConnecting(true);
+    addActivityLog('Opening wallet selector...', 'info');
+
+    // ПРАВИЛЬНО: вызываем connect() для открытия UI и начала подключения
+    await selector.connect();
+
+  } catch (error) {
+    console.error('Connection error:', error);
+    addActivityLog(`Connection error: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
+    toast({
+      title: "Connection Failed",
+      description: "Failed to open wallet selector or connect wallet.",
+      variant: "destructive",
+    });
+  } finally {
+    // setIsConnecting(false) лучше установить в обработчике события wallet:signIn/wallet:signOut
+    // setIsConnecting(false);
+  }
+}, [selector, addActivityLog, toast]);
 
   // Функция для отключения кошелька
   const disconnectWallet = useCallback(async () => {
